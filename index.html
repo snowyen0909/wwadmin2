@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WUWA ARCHIVE | 管理終端</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { background-color: #0d0d0f; font-family: 'Inter', sans-serif; color: #d1d5db; }
+        .panel { background-color: #1a1b1e; border: 1px solid #2d2f36; border-radius: 24px; }
+        input, textarea, select { background-color: #000 !important; border: 1px solid #374151 !important; color: white !important; outline: none; transition: border-color 0.2s; }
+        input:focus, textarea:focus { border-color: #f59e0b !important; }
+        .btn-tab { padding: 12px; font-size: 13px; font-weight: 800; border-bottom: 2px solid transparent; transition: all 0.3s; color: #6b7280; }
+        .btn-tab.active { color: #f59e0b; border-bottom-color: #f59e0b; }
+        .custom-scroll::-webkit-scrollbar { width: 5px; }
+        .custom-scroll::-webkit-scrollbar-thumb { background: #333; border-radius: 10px; }
+    </style>
+</head>
+<body class="p-4 md:p-10">
+
+    <div class="max-w-2xl mx-auto">
+        <header class="mb-8 flex justify-between items-end">
+            <div>
+                <h1 class="text-2xl font-black text-white italic tracking-tighter">TERMINAL <span class="text-yellow-500">ADMIN</span></h1>
+                <p class="text-[10px] text-gray-500 uppercase tracking-widest mt-1">Authorized Personnel Only</p>
+            </div>
+            <a href="index.html" class="text-xs text-gray-500 hover:text-white transition">← 回到前台</a>
+        </header>
+
+        <div class="panel overflow-hidden flex flex-col">
+            <div class="flex bg-[#111214] border-b border-gray-800">
+                <button onclick="switchTab('accounts')" id="tab-accounts-btn" class="btn-tab active flex-1">帳號管理</button>
+                <button onclick="switchTab('images')" id="tab-images-btn" class="btn-tab flex-1">圖片庫管理</button>
+            </div>
+
+            <div class="p-6 md:p-8 space-y-8">
+                <div id="tab-accounts" class="space-y-8 block">
+                    <section>
+                        <h3 class="text-[10px] font-black text-gray-500 uppercase mb-4 tracking-widest">Add New Entry</h3>
+                        <div class="grid grid-cols-2 gap-3 mb-4">
+                            <input type="text" id="new-acc" placeholder="遊戲帳號" class="rounded-xl px-4 py-3 text-sm">
+                            <input type="text" id="new-pwd" placeholder="遊戲密碼" class="rounded-xl px-4 py-3 text-sm text-yellow-500 font-mono">
+                        </div>
+                        
+                        <div class="flex justify-between items-center mb-3">
+                            <span class="text-[10px] font-bold text-gray-600 uppercase">Character Config</span>
+                            <button onclick="addConfigRow()" class="text-[10px] text-blue-500 font-bold hover:text-blue-400">+ 增加角色</button>
+                        </div>
+                        <div id="dynamic-config-container" class="space-y-2 mb-6"></div>
+                        
+                        <button onclick="saveSingleAccount()" class="w-full py-4 bg-yellow-600 text-black font-black rounded-2xl text-xs hover:bg-yellow-500 transition shadow-lg">上傳資料到雲端</button>
+                    </section>
+
+                    <section class="pt-8 border-t border-gray-800">
+                        <h3 class="text-[10px] font-black text-gray-500 uppercase mb-4 tracking-widest">Delete Management</h3>
+                        <div id="delete-list-container" class="space-y-2 max-h-60 overflow-y-auto custom-scroll"></div>
+                        <button onclick="deleteAllAccounts()" class="mt-4 text-[9px] text-red-900 hover:text-red-500 font-bold transition">🚨 一鍵清空資料庫</button>
+                    </section>
+                </div>
+
+                <div id="tab-images" class="hidden space-y-8">
+                    <section>
+                        <h3 class="text-[10px] font-black text-gray-500 uppercase mb-4 tracking-widest">Add Image Mapping</h3>
+                        <div class="space-y-3">
+                            <input type="text" id="img-char-name" placeholder="角色名稱 (例如: 西格莉卡)" class="w-full rounded-xl px-4 py-3 text-sm">
+                            <input type="text" id="img-url" placeholder="圖片連結 (URL)" class="w-full rounded-xl px-4 py-3 text-sm text-blue-400">
+                            <button onclick="updateImageMapping()" class="w-full py-4 bg-white text-black font-black rounded-2xl text-xs hover:bg-gray-200 transition">更新圖片庫</button>
+                        </div>
+                    </section>
+                    <section class="pt-8 border-t border-gray-800">
+                        <h3 class="text-[10px] font-black text-gray-500 uppercase mb-4 tracking-widest">JSON Bulk Edit</h3>
+                        <textarea id="bulk-json-img" placeholder='{"角色名": "網址"}' class="w-full h-32 rounded-xl px-4 py-3 text-xs font-mono text-green-500"></textarea>
+                        <button onclick="saveBulkImages()" class="w-full py-3 bg-gray-800 text-white font-bold rounded-xl text-xs mt-2">批量覆蓋圖片庫</button>
+                    </section>
+                    <section class="pt-8 border-t border-gray-800">
+                        <div id="image-list-container" class="grid grid-cols-2 gap-2 max-h-64 overflow-y-auto custom-scroll"></div>
+                    </section>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <datalist id="char-names-list"></datalist>
+
+    <script>
+        const API_BASE = 'https://wuwa-api.andy96990808.workers.dev'; 
+        let charImages = {};
+        let allAccountsData = [];
+
+        // 初始化：抓取資料
+        async function init() {
+            try {
+                const [accRes, imgRes] = await Promise.all([
+                    fetch(`${API_BASE}?type=accounts&t=${Date.now()}`),
+                    fetch(`${API_BASE}?type=images&t=${Date.now()}`)
+                ]);
+                allAccountsData = await accRes.json();
+                charImages = await imgRes.json();
+                updateCharDatalist(); // 更新下拉選單
+                renderDeleteList();
+                renderImageList();
+            } catch (e) { alert("無法連線至雲端"); }
+        }
+
+        // 更新下拉選單內容
+        function updateCharDatalist() {
+            const list = document.getElementById('char-names-list');
+            list.innerHTML = Object.keys(charImages).map(name => `<option value="${name}">`).join('');
+        }
+
+        // 切換分頁
+        function switchTab(tabId) {
+            document.getElementById('tab-accounts').className = tabId === 'accounts' ? 'block space-y-8' : 'hidden';
+            document.getElementById('tab-images').className = tabId === 'images' ? 'block space-y-8' : 'hidden';
+            document.getElementById('tab-accounts-btn').className = `btn-tab flex-1 ${tabId==='accounts'?'active':''}`;
+            document.getElementById('tab-images-btn').className = `btn-tab flex-1 ${tabId==='images'?'active':''}`;
+        }
+
+        // 動態增加角色列 (加入 list 屬性)
+        function addConfigRow() {
+            const div = document.createElement('div');
+            div.className = 'flex gap-2 items-center config-row';
+            div.innerHTML = `
+                <input type="number" placeholder="命" class="w-12 rounded-lg px-2 py-2 text-xs text-center">
+                <input type="number" placeholder="武" class="w-12 rounded-lg px-2 py-2 text-xs text-blue-400 text-center">
+                <input type="text" list="char-names-list" placeholder="選擇或輸入角色" class="flex-1 rounded-lg px-3 py-2 text-xs">
+                <button onclick="this.parentElement.remove()" class="text-gray-600 px-2">&times;</button>`;
+            document.getElementById('dynamic-config-container').appendChild(div);
+        }
+
+        // 安全提交
+        async function safePost(type, data, msg) {
+            const pass = prompt("🔐 請輸入管理員密碼：");
+            if (!pass) return;
+            const res = await fetch(`${API_BASE}?type=${type}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-Admin-Password': pass },
+                body: JSON.stringify(data)
+            });
+            if (res.ok) { alert(msg); init(); } else { alert("❌ 權限不足"); }
+        }
+
+        /* --- 帳號邏輯 --- */
+        function saveSingleAccount() {
+            const acc = document.getElementById('new-acc').value.trim();
+            const pwd = document.getElementById('new-pwd').value.trim();
+            const rows = Array.from(document.querySelectorAll('.config-row')).map(r => {
+                const inputs = r.querySelectorAll('input');
+                const n = inputs[2].value.trim();
+                return n ? `${inputs[0].value || 0}+${inputs[1].value || 0}${n}` : null;
+            }).filter(x => x);
+            if(!acc || rows.length === 0) return alert("資訊不全");
+            safePost('accounts', [{ "帳號": acc, "密碼": pwd, "內容配置": rows }, ...allAccountsData], "帳號已新增");
+        }
+
+        function renderDeleteList() {
+            const container = document.getElementById('delete-list-container');
+            container.innerHTML = allAccountsData.map((acc, i) => `
+                <div class="flex justify-between items-center bg-black/40 p-3 rounded-xl border border-gray-800">
+                    <span class="text-xs font-mono text-gray-500">${acc["帳號"]}</span>
+                    <button onclick="confirmDelAcc(${i})" class="text-[10px] text-red-500 font-bold border border-red-900/30 px-3 py-1 rounded-lg">刪除</button>
+                </div>`).join('');
+        }
+
+        function confirmDelAcc(i) {
+            if(!confirm("確定刪除？")) return;
+            const d = [...allAccountsData]; d.splice(i,1);
+            safePost('accounts', d, "已刪除");
+        }
+
+        function deleteAllAccounts() {
+            if(prompt("請輸入『確認清空』") === "確認清空") safePost('accounts', [], "資料已全數清空");
+        }
+
+        /* --- 圖片邏輯 --- */
+        function updateImageMapping() {
+            const n = document.getElementById('img-char-name').value.trim();
+            const u = document.getElementById('img-url').value.trim();
+            if(!n || !u) return;
+            safePost('images', { ...charImages, [n]: u }, "圖片庫已更新");
+        }
+
+        function saveBulkImages() {
+            try {
+                const d = JSON.parse(document.getElementById('bulk-json-img').value);
+                safePost('images', d, "批量圖片更新成功");
+            } catch(e) { alert("JSON 格式錯誤"); }
+        }
+
+        function renderImageList() {
+            const container = document.getElementById('image-list-container');
+            container.innerHTML = Object.entries(charImages).map(([n, u]) => `
+                <div class="flex items-center gap-2 bg-black/40 p-2 rounded-xl border border-gray-800">
+                    <img src="${u}" class="w-6 h-6 rounded-full object-cover">
+                    <p class="text-[9px] font-bold truncate flex-1">${n}</p>
+                    <button onclick="delImg('${n}')" class="text-gray-600 text-sm">&times;</button>
+                </div>`).join('');
+        }
+
+        function delImg(n) {
+            const d = { ...charImages }; delete d[n];
+            safePost('images', d, "圖片對應已移除");
+        }
+
+        init();
+        addConfigRow();
+    </script>
+</body>
+</html>
